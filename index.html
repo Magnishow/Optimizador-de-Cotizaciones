@@ -1173,6 +1173,102 @@ const PARLANTE_GENERICO = { nombre:'Audio', tipo:'audio', w:0.45, h:2.1,
 const modeloDe = concepto => INVENTARIO.find(m=>m.re.test(norm(concepto)));
 
 /* Bosquejo referencial dibujado en código a partir de los rubros */
+/* ——— Tarimas modulares ———
+   Se arman con módulos de 2×1, 1×1, 2×0,5 y 1×0,5 m, usando la mayor cantidad posible de 2×1
+   (ej. 3×3 = 4 de 2×1 en molinete alrededor de 1 de 1×1). Se calcula en medios metros. */
+const MODULOS_TARIMA = [[4,2],[2,2],[4,1],[2,1]];   // en medios metros: 2×1, 1×1, 2×0,5, 1×0,5
+const nombreModulo = p => ({ '2x1':'2×1', '1x1':'1×1', '2x0.5':'2×0,5', '1x0.5':'1×0,5' })[`${Math.max(p.w,p.h)}x${Math.min(p.w,p.h)}`];   // p en metros
+const TARIMA_MEMO = new Map();
+const mejorTarima = (a, b) => !b ? a : !a ? b : (a.n2 > b.n2 || (a.n2 === b.n2 && a.n < b.n)) ? a : b;
+const unePiezas = (...partes) => partes.some(p=>!p) ? null : { n2: partes.reduce((s,p)=>s+p.r.n2,0), n: partes.reduce((s,p)=>s+p.r.n,0), partes };
+function armaTarima(w, d){   // w × d en medios metros; devuelve {n2, n, ...} o null si no se puede llenar
+  const key = w+'x'+d;
+  if(TARIMA_MEMO.has(key)) return TARIMA_MEMO.get(key);
+  let best = null;
+  if(MODULOS_TARIMA.some(([a,b])=>(a===w && b===d) || (a===d && b===w))) best = { n2: w*d===8 ? 1 : 0, n: 1, partes: [] };
+  else if((w*d) % 2 === 0){
+    const sub = (x, y, ww, dd) => { const r = armaTarima(ww, dd); return r && { r, x, y }; };
+    for(let c=1; c<w; c++) best = mejorTarima(best, unePiezas(sub(0,0,c,d), sub(c,0,w-c,d)));
+    for(let c=1; c<d; c++) best = mejorTarima(best, unePiezas(sub(0,0,w,c), sub(0,c,w,d-c)));
+    // molinete: cuatro piezas alrededor de un centro (no se puede con cortes rectos)
+    if(w <= 16 && d <= 16) for(let a=2; a<w; a++) for(let e=1; e<a; e++) for(let b=1; b<d; b++) for(let c=b+1; c<d; c++){
+      if(a-e > 4 || c-b > 4) continue;
+      best = mejorTarima(best, unePiezas(sub(0,0,a,b), sub(a,0,w-a,c), sub(e,c,w-e,d-c), sub(0,b,e,d-b), sub(e,b,a-e,c-b)));
+    }
+  }
+  if(best) best = { ...best, w, d };
+  TARIMA_MEMO.set(key, best);
+  return best;
+}
+// devuelve las piezas en metros ({x, y, w, h}, y = fondo) o null
+function modulosTarima(W, D){
+  let w = Math.max(1, Math.round(W*2)), d = Math.max(1, Math.round(D*2));
+  if(w % 2 && d % 2) w++;   // 1,5 × 1,5 no se puede llenar: se agrega medio metro al frente
+  if(w > 40 || d > 40) return null;
+  const r = armaTarima(w, d);
+  if(!r) return null;
+  const out = [];
+  const recorre = (r, x, y) => { if(!r.partes.length) out.push({x:x/2, y:y/2, w:r.w/2, h:r.d/2}); else r.partes.forEach(p=>recorre(p.r, x+p.x, y+p.y)); };
+  recorre(r, 0, 0);
+  return { W: w/2, D: d/2, piezas: out };
+}
+// "Tarima 3x3", "2 tarimas de 6x4 a 0,60 m de altura", "Escenario 8 x 4 m"; si solo vienen módulos, se arma con su área
+function tarimasDe(d){
+  const grupos = d._raw.groups, lineas = [];
+  grupos.forEach(g=>{ lineas.push({t:g.nombre, q:1}); g.items.forEach(i=>{ lineas.push({t:i.concepto, q:i.qty||1}); (i.det||[]).forEach(t=>lineas.push({t, q:1})); }); });
+  const re = /(?:(\d+)\s+)?(?:tarimas?|escenarios?|plataformas?)\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*m?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*m?/i;
+  const altoDe = t => { const m = t.match(/(?:altura\s*(?:de\s*)?|a\s+)(\d+(?:[.,]\d+)?)\s*(cm|m(?:etros?)?)\b|(\d+(?:[.,]\d+)?)\s*(cm|m(?:etros?)?)\s*de\s*alt/i); if(!m) return null; const v = num(m[1]||m[3]), u = m[2]||m[4]; return /cm/i.test(u) ? v/100 : v; };
+  const vistas = new Map();
+  lineas.forEach(({t, q})=>{
+    if(/m[oó]dulo|pieza/i.test(t)) return;
+    const m = t.match(re); if(!m) return;
+    const W = num(m[2]), D = num(m[3]); if(!(W > 0 && D > 0) || W > 20 || D > 20) return;
+    const k = W+'x'+D, n = +(m[1] || q || 1), prev = vistas.get(k);
+    vistas.set(k, { W, D, n: Math.max(n, prev?.n || 0), alto: altoDe(t) ?? prev?.alto ?? null });
+  });
+  let lista = [...vistas.values()];
+  if(!lista.length){
+    // solo módulos ("4 Tarima Prolyte Módulo de 2mx1m"): se suma el área y se arma lo más cuadrada posible
+    const mods = grupos.flatMap(g=>g.items).filter(i=>/tarima|m[oó]dulo|plataforma|deck/i.test(i.concepto))
+      .map(i=>({ m: i.concepto.match(/(\d+(?:[.,]\d+)?)\s*m?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*m/i), q: i.qty||1 })).filter(x=>x.m);
+    const area = mods.reduce((a,x)=>a + num(x.m[1])*num(x.m[2])*x.q, 0);
+    if(mods.length === 1 && mods[0].q === 1){ const a = num(mods[0].m[1]), b = num(mods[0].m[2]); lista = [{ W: Math.max(a,b), D: Math.min(a,b), n: 1, alto: null }]; }   // un solo módulo: su propia medida
+    else if(area >= 0.5){
+      const u = Math.round(area*4);   // en cuartos de m² (medio × medio metro)
+      let w = Math.ceil(Math.sqrt(u)); while(u % w) w++;
+      lista = [{ W: w/2, D: u/w/2, n: 1, alto: null }];
+      if(lista[0].W > 20) lista = [];
+    }
+  }
+  return lista.flatMap(t=>Array.from({length: Math.min(t.n, 3)}, ()=>({...t}))).slice(0, 3).map(t=>({ ...t, ...(modulosTarima(t.W, t.D) || {piezas: null}), alto: t.alto ?? 0.6 }));
+}
+const TARIMA_FONDO = 0.25, TARIMA_ANG = 0.14;   // cuánto sube y se angosta el fondo de la tarima en el dibujo
+// Dibujo como la foto: cubierta negra con las juntas de los módulos, marco y patas de aluminio
+function dibujaTarima(tar, cx, piso, sc){
+  const W = tar.W*sc, D = tar.D, h = tar.alto*sc, frame = Math.max(4, 0.08*sc), leg = Math.max(3, 0.05*sc);
+  const yF = piso - h, sube = D*sc*TARIMA_FONDO;
+  // (u, v) en metros sobre la planta: u a lo ancho, v hacia el fondo (0 = frente)
+  const P = (u, v, dy=0) => { const k = 1 - TARIMA_ANG*v/D; return [cx + (u - tar.W/2)*sc*k, yF - sube*v/D + dy]; };
+  const poly = (pts, attrs) => `<polygon points="${pts.map(p=>p.map(n=>n.toFixed(1)).join(',')).join(' ')}" ${attrs}/>`;
+  let s = '';
+  const xs = () => [...new Set((tar.piezas||[]).flatMap(p=>[p.x, p.x+p.w]).concat([0, tar.W]).map(n=>+n.toFixed(2)))].sort((a,b)=>a-b);
+  // patas de atrás (bajan hasta el piso del fondo), detrás de todo
+  xs().forEach(u=>{ const [x, y] = P(u, D, frame); s += `<rect x="${(x-leg/2).toFixed(1)}" y="${y.toFixed(1)}" width="${leg.toFixed(1)}" height="${(h - frame*1.0).toFixed(1)}" fill="#8a8a8a"/>`; });
+  s += poly([P(0,0), P(tar.W,0), P(tar.W,D), P(0,D)], `fill="#2a2a2a" stroke="#d4d4d4" stroke-width="3"`);
+  (tar.piezas||[]).forEach(p=>{ s += poly([P(p.x,p.y), P(p.x+p.w,p.y), P(p.x+p.w,p.y+p.h), P(p.x,p.y+p.h)], `fill="#2a2a2a" stroke="#8c8c8c" stroke-width="2"`); });
+  // marco de aluminio del frente
+  s += `<rect x="${(cx-W/2).toFixed(1)}" y="${yF.toFixed(1)}" width="${W.toFixed(1)}" height="${frame.toFixed(1)}" fill="#cfcfcf"/>`;
+  xs().forEach(u=>{ const [x] = P(u, 0); s += `<rect x="${(x-leg/2).toFixed(1)}" y="${(yF+frame).toFixed(1)}" width="${leg.toFixed(1)}" height="${(h-frame).toFixed(1)}" fill="#bdbdbd"/>`; });
+  return s;
+}
+function textoTarima(tars){
+  const t = tars[0], cuenta = {};
+  (t.piezas||[]).forEach(p=>{ const n = nombreModulo(p); cuenta[n] = (cuenta[n]||0) + 1; });
+  const orden = ['2×1','1×1','2×0,5','1×0,5'].filter(n=>cuenta[n]);
+  const mods = orden.map((n,i)=> i===0 ? `${cuenta[n]} ${cuenta[n]>1?'módulos':'módulo'} de ${n}` : `${cuenta[n]} de ${n}`).join(' + ');
+  const f = n => String(n).replace('.', ',');
+  return `${tars.length > 1 ? tars.length + ' tarimas' : 'Tarima'} ${f(t.W)} m × ${f(t.D)} m, ${t.alto.toFixed(2).replace('.', ',')} m de alto${mods ? ' · ' + mods : ''}`;
+}
 function sketchSvg(d, t){
   const items = d._raw.groups.flatMap(g=>g.items.map(i=>({...i, g:norm(g.nombre)})));
   const els = [];
@@ -1246,7 +1342,10 @@ function sketchSvg(d, t){
   const nSillas = sillaTxt ? (+(sillaTxt.match(/(\d+)\s*sillas?/i)||[])[1] || items.filter(i=>silla.re.test(norm(i.concepto))).reduce((a,i)=>a+i.qty,0) || 1) : 0;
   const sillaColor = /dorad/i.test(sillaTxt) ? ['#c9a227','dorado'] : /platead/i.test(sillaTxt) ? ['#b8b8b8','plateado'] : /negr/i.test(sillaTxt) ? ['#555555','negro'] : /transparent|cristal/i.test(sillaTxt) ? ['#9fd3e6','transparente'] : ['#eeeeee','blanco'];
   const filaSillas = Math.min(nSillas, 12), sillasW = filaSillas ? filaSillas*silla.w + (filaSillas-1)*0.18 : 0;
-  if(!els.length && !lights && !nBarras && !speakers && !mesaW && !booths.length && !nSillas) return null;
+  // Tarimas modulares ("Tarima 3x3" o solo sus módulos)
+  const tarimas = tarimasDe(d), GAP_T = 0.6;
+  const stageW = tarimas.length ? tarimas.reduce((a,x)=>a+x.W,0) + GAP_T*(tarimas.length-1) : 0;
+  if(!els.length && !lights && !nBarras && !speakers && !mesaW && !booths.length && !nSillas && !tarimas.length) return null;
 
   const screens = els.filter(e=>e.type==='screen').sort((a,b)=>b.w-a.w), totems = els.filter(e=>e.type==='totem');
   const row = []; screens.forEach((s,i)=> i%2 ? row.unshift(s) : row.push(s));
@@ -1258,8 +1357,10 @@ function sketchSvg(d, t){
   const spaceSpk = list => list.length ? list.reduce((a,m)=>a+m.w,0) + (list.length-1)*0.3 + GAP : 0;
   const seqW = seq.reduce((a,e)=>a+e.w,0) + GAP*Math.max(0,seq.length-1);
   const boothW = Math.max(booths.reduce((a,b)=>a+b.w,0) + (monitores ? 2*(yamaha.w+0.4) : 0), sillasW);
-  const Wm = (Math.max(seqW, boothW) || (speakers || mesaW ? 3 : 6)) + spaceSpk(spL) + spaceSpk(spR) + (mesaW ? mesaW + GAP : 0) + spaceBar(barL) + spaceBar(barR);
-  const Hm = Math.max(3, SPH, ...seq.map(e=> e.type==='screen' ? e.h+(e.elev ?? ELEV) : e.h)) + 0.8;
+  const centralW = Math.max(seqW, boothW, stageW) || (speakers || mesaW ? 3 : 6);
+  const Wm = centralW + spaceSpk(spL) + spaceSpk(spR) + (mesaW ? mesaW + GAP : 0) + spaceBar(barL) + spaceBar(barR);
+  const soloTarima = tarimas.length && !seq.length && !SPH && !lights;
+  const Hm = soloTarima ? Math.max(...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO)) + 0.9 : Math.max(3, SPH, ...seq.map(e=> e.type==='screen' ? e.h+(e.elev ?? ELEV) : e.h), ...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO + 0.5)) + 0.8;
   const W = 1200, H = 520, FLOOR = 470, sc = Math.min((stream?860:1000)/Wm, (FLOOR-70)/Hm);
   let x = (W - Wm*sc)/2;
   const F = `font-family="Poppins, Arial, sans-serif"`;
@@ -1297,7 +1398,8 @@ function sketchSvg(d, t){
   drawBars(barL, true);
   drawSpk(spL);
   let labeledS = false, labeledT = false, scrL = Infinity, scrR = -Infinity;
-  const x0 = x;
+  const x0 = x, padT = seq.length ? Math.max(0, stageW - seqW)/2 : 0;   // una tarima más ancha que las pantallas las deja centradas
+  x += padT*sc;
   seq.forEach(e=>{
     const w = e.w*sc, h = e.h*sc, bottom = e.type==='screen' ? FLOOR - (e.elev ?? ELEV)*sc : FLOOR, top = bottom - h;
     if(e.type==='screen') s += `<rect x="${x+w*0.15}" y="${bottom}" width="${w*0.7}" height="${FLOOR-bottom}" fill="#333"/>`;
@@ -1312,7 +1414,17 @@ function sketchSvg(d, t){
     if(e.type==='totem' && !labeledT){ s += label(nTotem, x+4, top-48, 'Tótems LED'); labeledT = true; }
     x += w + GAP*sc;
   });
-  if(!seq.length && (speakers || booths.length)) x += Math.max(3, boothW)*sc;
+  x += padT*sc;
+  if(!seq.length && (speakers || booths.length || tarimas.length)) x += centralW*sc;
+  // tarimas al centro, delante de las pantallas
+  if(tarimas.length){
+    const cx = scrR > scrL ? (scrL + scrR)/2 : x0 + (x - x0 - (seq.length ? GAP*sc : 0))/2;
+    let tx = cx - stageW*sc/2;
+    tarimas.forEach(tar=>{ s += dibujaTarima(tar, tx + tar.W*sc/2, FLOOR, sc); tx += (tar.W + GAP_T)*sc; });
+    const nT = nAudio + (speakers?1:0) + (mesaW?1:0) + (booths.length?1:0) + (filaSillas?1:0), izq = cx - stageW*sc/2;
+    const arriba = FLOOR - Math.max(...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO))*sc;
+    s += screens.length ? labelTxt(nT, Math.max(17, izq + 11), FLOOR + (mesaW || booths.length ? 43 : 25), textoTarima(tarimas), false) : labelTxt(nT, Math.max(17, izq + 11), arriba - 26, textoTarima(tarimas), false);
+  }
   // DJ booth al frente de la pantalla, centrado, con monitores Yamaha a los lados
   if(booths.length){
     const cx = scrR > scrL ? (scrL + scrR)/2 : x0 + (x - x0)/2;
