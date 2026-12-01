@@ -34,6 +34,9 @@ button,input,select,textarea{font:inherit; color:inherit}
 .bar{position:sticky; top:env(safe-area-inset-top,0px); z-index:20; background:#000; color:#fff; display:flex; align-items:center; gap:18px; padding:14px 24px; }
 body::before{content:""; position:fixed; inset:0 0 auto; height:env(safe-area-inset-top,0px); z-index:21; background:#000}
 .bar .wm{height:20px; display:block}
+.nueva{position:sticky; top:48px; z-index:19; background:#ffbe0b; color:#000; display:flex; align-items:center; justify-content:center; gap:14px; padding:10px 24px; font-size:14px; font-weight:600; flex-wrap:wrap}
+.nueva[hidden]{display:none}
+.nueva button{border:0; background:#000; color:#fff; padding:7px 14px; font:700 14px/1 var(--f-title); text-transform:uppercase; letter-spacing:.5px; cursor:pointer}
 .bar h1{font:500 18px/1 var(--f-title); text-transform:uppercase; letter-spacing:.02em; margin:0; padding-left:18px; border-left:1px solid #444}
 .bar .stripes{margin-left:auto; display:flex; gap:5px}
 .bar .stripes i{display:block; width:10px; height:22px; background:var(--acc-bar, var(--acc)); transform:skewX(-10deg)}
@@ -287,6 +290,8 @@ table.cal{margin-bottom:18px}
   <h1>Optimizador de propuestas</h1>
   <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
 </header>
+
+<div class="nueva" id="nuevaVersion" hidden><span>Hay una versión nueva de la herramienta. Tu propuesta ya está guardada en Mis propuestas.</span><button type="button" id="recargar">Recargar</button></div>
 
 <div class="layout">
 <aside class="side">
@@ -2220,6 +2225,20 @@ wireDrop($('dropCedula'), $('fileCedula'), async files=>{
 /* ——— Init ——— */
 document.querySelectorAll('input[name="pago"]').forEach(r=>r.onchange = ()=>{ $('pagoTexto').hidden = r.value !== 'otra' || !r.checked; if(r.value === 'otra' && r.checked) $('pagoTexto').focus(); if(S.data) renderPages(); });
 ['pagoDias','pagoTexto'].forEach(id=>$(id).addEventListener('input', ()=>{ const v = id === 'pagoDias' ? 'credito' : 'otra'; document.querySelector(`input[name="pago"][value="${v}"]`).checked = true; $('pagoTexto').hidden = v !== 'otra'; clearTimeout(formTimer); formTimer = setTimeout(()=>{ if(S.data) renderPages(); }, 400); }));
+/* Aviso de versión nueva: publicar.sh pone la fecha en APP_VERSION. Cada 5 minutos y al volver a la pestaña,
+   se compara con la del sitio; si cambió, se pide recargar (una pestaña abierta sigue con el código viejo). */
+const APP_VERSION = '2026-12-01 13:28:31';
+function buscaVersion(){
+  if(APP_VERSION === 'local' || !/^https?:$/.test(location.protocol)) return;
+  fetch(location.origin + location.pathname + '?v=' + Date.now(), { cache:'no-store' }).then(r=>r.ok ? r.text() : '').then(t=>{
+    const m = t.match(/const APP_VERSION = '([^']+)'/);
+    if(m && m[1] !== 'local' && m[1] !== APP_VERSION) $('nuevaVersion').hidden = false;
+  }).catch(()=>{});
+}
+$('recargar').onclick = async ()=>{ try{ if(S.data) await guarda(); }catch(_){} location.reload(); };
+setInterval(buscaVersion, 5*60*1000);
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'visible') buscaVersion(); });
+setTimeout(buscaVersion, 5000);
 function pintaBosquejo(){ $('bosqModo').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.m === S.bosquejo))); }
 $('bosqModo').querySelectorAll('button').forEach(b=>b.onclick = ()=>{ S.bosquejo = b.dataset.m; pintaBosquejo(); if(S.data) renderPages(); });
 pintaBosquejo();
