@@ -73,6 +73,7 @@ details.paste{margin-top:8px; font-size:13px} details.paste summary{cursor:point
 textarea{width:100%; min-height:90px; border:1px solid var(--line); background:var(--surface); padding:10px; resize:vertical; font-size:13.5px}
 .rtabs{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px}
 .rtabs:empty{display:none}
+.bqt{font:700 17px/1.1 var(--f-title); text-transform:uppercase; margin:14px 0 6px}
 .rtabs button{border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:6px 10px; font-size:12.5px; cursor:pointer}
 .rtabs button[aria-pressed="true"]{background:var(--ink); color:var(--surface); border-color:var(--ink); font-weight:600}
 .thumbs{display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:8px}
@@ -316,6 +317,8 @@ table.cal{margin-bottom:18px}
   <section class="step">
     <h2>Renders</h2>
     <p class="help">Opcional, hasta 10 imágenes. La primera va en Solución a todo el ancho y el resto en páginas de galería, grandes y completas. Sin renders, se arma un bosquejo referencial a partir de los equipos cotizados.</p>
+    <div class="rtabs" id="bosqModo"><button type="button" data-m="general">Bosquejo general</button><button type="button" data-m="grupos">Un bosquejo por grupo</button></div>
+    <p class="help" style="margin-top:-2px">Sin renders: un solo bosquejo con todo, o uno por cada grupo de la cotización (cóctel, plenaria, break outs…).</p>
     <div class="rtabs" id="rendOps"></div>
     <label class="drop" id="dropRenders"><input type="file" id="fileRenders" accept="image/*,.heic,.heif" multiple><strong>Sube imágenes</strong> o arrástralas aquí</label>
     <div class="thumbs" id="thumbs"></div>
@@ -1290,6 +1293,18 @@ function sketchSvg(d, t){
     const a = m && num(m[1]), b = m && num(m[2]);
     if(a > 0 && b > 0 && a <= 30 && b <= 15) els.push({ type:'screen', w:a, h:b, elev:null, curva: /curv/i.test(i.concepto + ' ' + (i.det||[]).join(' ')) });
   });
+  // Pantallas de proyección ("Pantalla de Proyección 6' x 10'", "(1.8mts x 3.06mts)") con su proyector delante
+  const proys = [];
+  items.filter(i=>/pantalla|telon|screen/.test(norm(i.concepto)) && /proyecc/.test(norm(i.concepto))).forEach(i=>{
+    const txt = [i.concepto, ...(i.det||[])].join(' ');
+    let w = 3.05, h = 1.83, m;
+    if((m = txt.match(/(\d+(?:[.,]\d+)?)\s*(?:m|mts?|metros?)\.?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(?:m|mts?|metros?)\b/i))){ w = num(m[1]); h = num(m[2]); }
+    else if((m = txt.match(/(\d+(?:[.,]\d+)?)\s*(?:'|’|pies|ft)?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(?:'|’|pies|ft)/i))){ w = num(m[1])*0.3048; h = num(m[2])*0.3048; }
+    [w, h] = [Math.max(w, h), Math.min(w, h)];
+    if(!(w > 0 && w <= 12)) [w, h] = [3.05, 1.83];
+    for(let k=0; k<Math.min(3, Math.max(1, Math.round(i.qty||1))); k++) proys.push({ type:'proy', w: Math.round(w*100)/100, h: Math.round(h*100)/100, elev: 0.9 });
+  });
+  const proyector = items.find(i=>/proyector/.test(norm(i.concepto)));
   items.forEach(i=>{ (i.det||[]).forEach(line=>{ let m; re.lastIndex = 0; while((m = re.exec(line))){
     const a = num(m[4]), b = num(m[5]);
     // DJ booth: pantalla individual al frente de la pantalla principal, apoyada en el piso (alto = lado menor)
@@ -1361,12 +1376,13 @@ function sketchSvg(d, t){
   // Tarimas modulares ("Tarima 3x3" o solo sus módulos)
   const tarimas = tarimasDe(d), GAP_T = 0.6;
   const stageW = tarimas.length ? tarimas.reduce((a,x)=>a+x.W,0) + GAP_T*(tarimas.length-1) : 0;
-  if(!els.length && !lights && !nBarras && !speakers && !mesaW && !booths.length && !nSillas && !tarimas.length) return null;
+  if(!els.length && !lights && !nBarras && !speakers && !mesaW && !booths.length && !nSillas && !tarimas.length && !proys.length) return null;
 
   const screens = els.filter(e=>e.type==='screen').sort((a,b)=>b.w-a.w), totems = els.filter(e=>e.type==='totem');
   const row = []; screens.forEach((s,i)=> i%2 ? row.unshift(s) : row.push(s));
   const tl = totems.slice(0, Math.ceil(totems.length/2)), tr = totems.slice(Math.ceil(totems.length/2));
-  const seq = [...tl, ...row, ...tr];
+  const seq = [...tl, ...row, ...proys.slice(0, Math.ceil(proys.length/2)), ...tr];
+  if(proys.length > 1) seq.splice(tl.length, 0, ...proys.slice(Math.ceil(proys.length/2)));   // las de proyección, a ambos lados
   const GAP = 0.8, ELEV = 1, SPH = Math.max(0, ...spkList.map(m=>m.h));
   const spL = spkList.filter((_,i)=>i%2===0).reverse(), spR = spkList.filter((_,i)=>i%2===1);   // alterna lados para que quede simétrico
   const spaceBar = n => n ? n*barra.w + (n-1)*0.3 + GAP : 0;
@@ -1376,7 +1392,7 @@ function sketchSvg(d, t){
   const centralW = Math.max(seqW, boothW, stageW) || (speakers || mesaW ? 3 : 6);
   const Wm = centralW + spaceSpk(spL) + spaceSpk(spR) + (mesaW ? mesaW + GAP : 0) + spaceBar(barL) + spaceBar(barR);
   const soloTarima = tarimas.length && !seq.length && !SPH && !lights;
-  const Hm = soloTarima ? Math.max(...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO)) + 0.9 : Math.max(3, SPH, ...seq.map(e=> e.type==='screen' ? e.h+(e.elev ?? ELEV) : e.h), ...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO + 0.5)) + 0.8;
+  const Hm = soloTarima ? Math.max(...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO)) + 0.9 : Math.max(3, SPH, ...seq.map(e=> e.type==='screen' || e.type==='proy' ? e.h+(e.elev ?? ELEV) : e.h), ...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO + 0.5)) + 0.8;
   const W = 1200, H = 520, FLOOR = 470, sc = Math.min((stream?860:1000)/Wm, (FLOOR-70)/Hm);
   let x = (W - Wm*sc)/2;
   const F = `font-family="Poppins, Arial, sans-serif"`;
@@ -1403,7 +1419,7 @@ function sketchSvg(d, t){
     luzTxt = lucesGenericas ? 'Iluminación' : modelos.length && fx.every(Boolean) ? `${modelos.join(' + ')} (${lights})` : `Iluminación (${lights})`;
     if(fx.some(Boolean)) luzY = 18;   // con luces dibujadas, la etiqueta va sobre la truss
   }
-  const nScreen = 1, nTotem = screens.length ? 2 : 1, nLight = 1 + (screens.length?1:0) + (totems.length?1:0), nAudio = nLight + (lights||nBarras?1:0);
+  const nScreen = 1, nTotem = screens.length ? 2 : 1, nProy = 1 + (screens.length?1:0) + (totems.length?1:0), nLight = nProy + (proys.length?1:0), nAudio = nLight + (lights||nBarras?1:0);
   // parlantes (columna sobre el piso) a cada lado de las pantallas
   const spkLabel = spkList.length && spkList.every(m=>m.nombre===spkList[0].nombre) ? spkList[0].nombre : 'Audio';
   const drawSpk = list => { list.forEach((m,k)=>{ s += m.draw(x, FLOOR, sc); if(k===0 && !labeledA){ s += label(nAudio, x + m.w*sc/2, FLOOR - (m.alto || m.h)*sc - 22, spkLabel, true); labeledA = true; } x += (m.w + 0.3)*sc; }); if(list.length) x += (GAP-0.3)*sc; };
@@ -1413,20 +1429,34 @@ function sketchSvg(d, t){
   const drawBars = (n, conLabel) => { const lx = x; for(let k=0;k<n;k++){ s += barra.draw(x, FLOOR, sc, barColor); x += (barra.w + 0.3)*sc; } if(n && conLabel) s += label(nLight, lx + 10, FLOOR - barra.h*sc - 26, `Barras LED (${nBarras})`); if(n) x += (GAP-0.3)*sc; };
   drawBars(barL, true);
   drawSpk(spL);
-  let labeledS = false, labeledT = false, scrL = Infinity, scrR = -Infinity;
+  let labeledS = false, labeledT = false, labeledP = false, scrL = Infinity, scrR = -Infinity;
   const x0 = x, padT = seq.length ? Math.max(0, stageW - seqW)/2 : 0;   // una tarima más ancha que las pantallas las deja centradas
   x += padT*sc;
   seq.forEach(e=>{
-    const w = e.w*sc, h = e.h*sc, bottom = e.type==='screen' ? FLOOR - (e.elev ?? ELEV)*sc : FLOOR, top = bottom - h;
+    const w = e.w*sc, h = e.h*sc, bottom = e.type==='screen' || e.type==='proy' ? FLOOR - (e.elev ?? ELEV)*sc : FLOOR, top = bottom - h;
     if(e.type==='screen') s += `<rect x="${x+w*0.15}" y="${bottom}" width="${w*0.7}" height="${FLOOR-bottom}" fill="#333"/>`;
-    if(e.curva){ const c = Math.min(h*0.12, 0.35*sc);   // curva: bordes superior e inferior en arco
+    if(e.type==='proy'){
+      // pantalla de proyección en trípode, con el proyector delante en su base y el haz de luz
+      const cx = x + w/2, lw = Math.max(2, 0.03*sc);
+      s += `<line x1="${cx}" y1="${bottom}" x2="${cx}" y2="${FLOOR}" stroke="#9a9a9a" stroke-width="${lw}"/><line x1="${cx}" y1="${FLOOR-0.35*sc}" x2="${cx-0.45*sc}" y2="${FLOOR}" stroke="#9a9a9a" stroke-width="${lw}"/><line x1="${cx}" y1="${FLOOR-0.35*sc}" x2="${cx+0.45*sc}" y2="${FLOOR}" stroke="#9a9a9a" stroke-width="${lw}"/>`;
+      s += `<rect x="${x}" y="${top}" width="${w}" height="${h}" fill="#ececec" stroke="#000" stroke-width="3"/><rect x="${x}" y="${top}" width="${w}" height="${Math.max(3, 0.06*sc)}" fill="#555"/>`;
+      if(w > 90) s += `<text x="${cx}" y="${top+h/2+7}" text-anchor="middle" font-size="${Math.min(24, w/8)}" font-weight="700" font-family="Oswald, 'Arial Narrow', sans-serif" fill="#777" letter-spacing="1">PROYECCIÓN</text>`;
+      if(proyector){
+        const py = FLOOR - 0.95*sc, pw = Math.max(18, 0.36*sc), ph = Math.max(7, 0.14*sc);
+        s += `<polygon points="${cx-3},${py-ph/2} ${cx+3},${py-ph/2} ${x+w},${bottom} ${x+w},${top} ${x},${top} ${x},${bottom}" fill="#fff" opacity=".07"/>`;
+        s += `<rect x="${cx-1.5*lw}" y="${py}" width="${3*lw}" height="${FLOOR-py}" fill="#555"/><rect x="${cx-pw/2}" y="${py-ph}" width="${pw}" height="${ph}" fill="#2b2b2b" stroke="#bbb" stroke-width="1.5"/><circle cx="${cx}" cy="${py-ph/2}" r="${ph*0.32}" fill="#9fd3e6"/>`;
+      }
+    }
+    if(e.type==='proy'){}
+    else if(e.curva){ const c = Math.min(h*0.12, 0.35*sc);   // curva: bordes superior e inferior en arco
       s += `<path d="M${x},${top} Q${x+w/2},${top+c*2} ${x+w},${top} L${x+w},${bottom} Q${x+w/2},${bottom+c*2} ${x},${bottom} Z" fill="${t.screen || t.bg}" stroke="#000" stroke-width="3"/>`;
     } else s += `<rect x="${x}" y="${top}" width="${w}" height="${h}" fill="${t.screen || t.bg}" stroke="#000" stroke-width="3"/>`;
     if(e.type==='screen'){ scrL = Math.min(scrL, x); scrR = Math.max(scrR, x+w); }
-    if(w > 90) s += `<text x="${x+w/2}" y="${top+h/2+8}" text-anchor="middle" font-size="${Math.min(30, w/7)}" font-weight="700" font-family="Oswald, 'Arial Narrow', sans-serif" fill="${t.screenInk || t.ink}" letter-spacing="1">CONTENIDO</text>`;
+    if(w > 90 && e.type!=='proy') s += `<text x="${x+w/2}" y="${top+h/2+8}" text-anchor="middle" font-size="${Math.min(30, w/7)}" font-weight="700" font-family="Oswald, 'Arial Narrow', sans-serif" fill="${t.screenInk || t.ink}" letter-spacing="1">CONTENIDO</text>`;
     s += `<line x1="${x}" y1="${top-14}" x2="${x+w}" y2="${top-14}" stroke="#fff" stroke-width="1.5"/><line x1="${x}" y1="${top-20}" x2="${x}" y2="${top-8}" stroke="#fff"/><line x1="${x+w}" y1="${top-20}" x2="${x+w}" y2="${top-8}" stroke="#fff"/>`;
     s += `<text x="${x+w/2}" y="${top-22}" text-anchor="middle" font-size="14" ${F} fill="#fff">${String(e.w).replace('.',',')} m × ${String(e.h).replace('.',',')} m</text>`;
     if(e.type==='screen' && !labeledS){ s += label(nScreen, x+10, top+22, e.curva ? 'Pantalla LED curva' : 'Pantalla LED'); labeledS = true; }
+    if(e.type==='proy' && !labeledP){ s += label(nProy, x+4, top-48, `${proys.length > 1 ? proys.length + ' pantallas' : 'Pantalla'} de proyección${proyector ? ' + ' + (proyector.qty > 1 ? proyector.qty + ' proyectores' : 'proyector') : ''}`); labeledP = true; }
     if(e.type==='totem' && !labeledT){ s += label(nTotem, x+4, top-48, 'Tótems LED'); labeledT = true; }
     x += w + GAP*sc;
   });
@@ -1581,6 +1611,8 @@ function pageSolution(d, c, t, n, etiqueta = ''){
   if(S.renders.length){
     media = `<div class="render" style="height:${Math.round(Math.min(ANCHO_PAG / ratioDe(S.renders[0]), 480))}px"><img src="${S.renders[0]}" alt="Render del montaje"></div>`;
     media += `<p class="rcap">Render referencial. La ubicación final se ajusta a la distribución del recinto.</p>`;
+  } else if(S.bosquejos?.length){
+    media = `<p class="bqt" style="margin-top:4px">${esc(S.bosquejos[0].nombre)}</p><div class="render sketch"><img src="${uri(S.bosquejos[0].svg)}" alt="Bosquejo ${esc(S.bosquejos[0].nombre)}"></div><p class="rcap">Esquema referencial, vista frontal. ${S.bosquejos.length - 1 > 1 ? `Los otros ${S.bosquejos.length - 1} grupos tienen su bosquejo en las páginas siguientes.` : 'El otro grupo tiene su bosquejo en la página siguiente.'}</p>`;
   } else if(S.sketch){
     media = `<div class="render sketch"><img src="${uri(S.sketch)}" alt="Bosquejo del montaje"></div><p class="rcap">Esquema referencial, vista frontal. La ubicación final se ajusta a la distribución del recinto.</p>`;
   } else {
@@ -1595,6 +1627,30 @@ function pageSolution(d, c, t, n, etiqueta = ''){
     ${d.ajuste_alcance?`<div class="box"><b>Consideraciones:</b> ${esc(d.ajuste_alcance)}</div>`:''}
   </div>${foot(n,d,t)}</div>`;
 }
+/* Bosquejo por grupo: uno por cada grupo de la cotización (cóctel, plenaria, break outs).
+   Un grupo que solo trae tarima se dibuja con el grupo de arriba (o el de abajo, si es el primero). Los grupos sin nada que dibujar (Logística) no llevan bosquejo. */
+S.bosquejo = 'general';
+function bosquejosPorGrupo(d, t){
+  const dibuja = groups => sketchSvg({ ...d, _raw: { ...d._raw, groups } }, t);
+  const soloTarima = g => g.items.length && g.items.every(i=>/tarima|m[oó]dulo|plataforma|escenario/i.test(i.concepto));
+  const gs = d._raw.groups.map((g, i)=>({ g, i, tar: soloTarima(g), dib: !soloTarima(g) && !!dibuja([g]) }));
+  const bloques = gs.filter(x=>x.dib).map(x=>({ nombre: x.g.nombre, i: x.i, groups: [x.g] }));
+  gs.filter(x=>x.tar).forEach(x=>{
+    const dest = [...bloques].reverse().find(b=>b.i < x.i) || bloques.find(b=>b.i > x.i);
+    if(dest) dest.groups.push(x.g); else bloques.push({ nombre: x.g.nombre, i: x.i, groups: [x.g] });
+  });
+  return bloques.sort((a,b)=>a.i-b.i).map(b=>({ nombre: b.nombre, svg: dibuja(b.groups) })).filter(b=>b.svg);
+}
+// Páginas de bosquejos por grupo: dos por hoja, cada uno con el nombre de su grupo
+function pagesBosquejos(list, d, t, n0, etiqueta = ''){
+  const hojas = []; for(let i=0; i<list.length; i+=2) hojas.push(list.slice(i, i+2));
+  return hojas.map((hj, i)=>`<div class="page" style="--pacc:${t.bg}">${corner(t)}<div class="pad">
+    ${secHead('Bosquejos', etiqueta ? `${etiqueta} · por grupo` : i===0 ? 'Un esquema por cada momento del evento' : 'Continuación')}
+    ${hj.map(b=>`<p class="bqt">${esc(b.nombre)}</p><div class="render sketch" style="height:305px"><img src="${uri(b.svg)}" alt="Bosquejo ${esc(b.nombre)}"></div>`).join('')}
+    <p class="rcap" style="margin-top:10px">Esquemas referenciales, vista frontal. La ubicación final se ajusta a la distribución del recinto.</p>
+  </div>${foot(n0+i,d,t)}</div>`);
+}
+const porGrupo = (d, t) => { if(S.bosquejo !== 'grupos' || !d._raw) return []; const l = bosquejosPorGrupo(d, t); return l.length > 1 ? l : []; };
 // Bosquejo de una versión sin renders: el esquema frontal con su equipo y lo que incluye
 function pageSketchOp(o, sk, t, n){
   const inc = (o.d.incluye||[]).slice(0,6).map(i=>`<li><b>${esc(i.titulo)}${i.cortesia?'<span class="tag">Cortesía</span>':''}</b><span>${esc(i.texto)}</span></li>`).join('');
@@ -1877,17 +1933,23 @@ function renderPages(){
   S.editado = false; if(!S.saveId) S.saveId = nuevoId();
   const t = theme(), c = compute(d);
   if(!S.renders.length && d._raw) S.sketch = sketchSvg(d, t);
+  S.bosquejos = S.renders.length ? [] : porGrupo(d, t);
   const html = [pageCover(d,c,t)];
   const ops = opciones(), multi = ops.length > 1;
   html.push(pageSolution(d,c,t,2, multi ? ops[0].nombre : ''));
-  const gal = pagesGallery(d, t, 3, S.renders.slice(1), multi ? ops[0].nombre : ''); html.push(...gal);
-  let n = 3 + gal.length;
+  const bq = pagesBosquejos(S.bosquejos.slice(1), d, t, 3, multi ? ops[0].nombre : ''); html.push(...bq);
+  const gal = pagesGallery(d, t, 3 + bq.length, S.renders.slice(1), multi ? ops[0].nombre : ''); html.push(...gal);
+  let n = 3 + bq.length + gal.length;
   if(multi){ html.push(pageCompare(ops, t, n)); n++; }
   ops.forEach((o,i)=>{
     if(i > 0){
       // renders propios de cada versión, antes de su inversión; si no tiene, su propio bosquejo
       if(rendersDe(i).length){ const g = pagesGallery(o.d, t, n, rendersDe(i), o.nombre); html.push(...g); n += g.length; }
-      else { const sk = o.d._raw && sketchSvg(o.d, t); if(sk){ html.push(pageSketchOp(o, sk, t, n)); n++; } }
+      else {
+        const pg = porGrupo(o.d, t);
+        if(pg.length){ const b = pagesBosquejos(pg, o.d, t, n, o.nombre); html.push(...b); n += b.length; }
+        else { const sk = o.d._raw && sketchSvg(o.d, t); if(sk){ html.push(pageSketchOp(o, sk, t, n)); n++; } }
+      }
     }
     const inv = multi ? pagesInvestment(o.d, compute(o.d), t, n, { etiqueta:o.nombre, beneficios: i === ops.length-1 }) : pagesInvestment(d,c,t,n); html.push(...inv); n += inv.length;
   });
@@ -1983,7 +2045,7 @@ function estadoActual(){
     exec: S.exec, quoteText: S.quoteText, quoteName: S.quoteName, quotePaste: $('quotePaste').value,
     versiones: S.versiones.map(v=>({ nombre:v.nombre, text:v.text, titulo:v.titulo })), titulo1: S.titulo1,
     form: { cliente:$('fCliente').value, evento:$('fEvento').value, recinto:$('fRecinto').value, fecha:$('fFecha').value, context:$('context').value, firmaNombre:$('fFirmaNombre').value, firmaCargo:$('fFirmaCargo').value },
-    desglose: !!S.desglose, clauses: [...S.clauses], customClauses: $('customClauses').value,
+    desglose: !!S.desglose, bosquejo: S.bosquejo, clauses: [...S.clauses], customClauses: $('customClauses').value,
     pago: document.querySelector('input[name="pago"]:checked')?.value || 'adelantado', pagoDias: $('pagoDias').value, pagoTexto: $('pagoTexto').value
   };
 }
@@ -2023,6 +2085,7 @@ function aplicaEstado(e){
   S.versiones = Array.isArray(e.versiones) ? e.versiones.slice(0, MAX_VERSIONES).map((v,i)=>({ ...v, renders: (e.rendersVersiones?.[i] || []).slice(0, MAX_RENDERS) })) : []; S.titulo1 = e.titulo1 || 'Opción 1'; S.rendOp = 0;
   const fm = e.form || {}; $('fCliente').value = fm.cliente || ''; $('fEvento').value = fm.evento || ''; $('fRecinto').value = fm.recinto || ''; $('fFecha').value = fm.fecha || ''; $('context').value = fm.context || ''; $('fFirmaNombre').value = fm.firmaNombre || ''; $('fFirmaCargo').value = fm.firmaCargo || 'Representante legal';
   S.desglose = !!e.desglose; $('desglose').checked = S.desglose;
+  S.bosquejo = e.bosquejo === 'grupos' ? 'grupos' : 'general'; pintaBosquejo();
   S.clauses = new Set(Array.isArray(e.clauses) ? e.clauses : DEFAULT_CLAUSES.map((_,i)=>i)); renderClauses();
   $('customClauses').value = e.customClauses || '';
   const r = document.querySelector(`input[name="pago"][value="${e.pago || 'adelantado'}"]`) || document.querySelector('input[name="pago"][value="adelantado"]'); r.checked = true;
@@ -2137,6 +2200,9 @@ wireDrop($('dropCedula'), $('fileCedula'), async files=>{
 /* ——— Init ——— */
 document.querySelectorAll('input[name="pago"]').forEach(r=>r.onchange = ()=>{ $('pagoTexto').hidden = r.value !== 'otra' || !r.checked; if(r.value === 'otra' && r.checked) $('pagoTexto').focus(); if(S.data) renderPages(); });
 ['pagoDias','pagoTexto'].forEach(id=>$(id).addEventListener('input', ()=>{ const v = id === 'pagoDias' ? 'credito' : 'otra'; document.querySelector(`input[name="pago"][value="${v}"]`).checked = true; $('pagoTexto').hidden = v !== 'otra'; clearTimeout(formTimer); formTimer = setTimeout(()=>{ if(S.data) renderPages(); }, 400); }));
+function pintaBosquejo(){ $('bosqModo').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.m === S.bosquejo))); }
+$('bosqModo').querySelectorAll('button').forEach(b=>b.onclick = ()=>{ S.bosquejo = b.dataset.m; pintaBosquejo(); if(S.data) renderPages(); });
+pintaBosquejo();
 $('desglose').onchange = e=>{ S.desglose = e.target.checked; if(S.data) renderPages(); };
 let formTimer;
 ['fFirmaNombre','fFirmaCargo'].forEach(id=>$(id).addEventListener('input', ()=>{ clearTimeout(formTimer); formTimer = setTimeout(()=>{ if(S.data) renderPages(); }, 400); }));
