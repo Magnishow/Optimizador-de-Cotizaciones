@@ -706,18 +706,26 @@ function parseRentman(text){
     item = { concepto: cleanName(name), detalle:'', det:[], cantidad: m2 ? `${qty} m²` : String(qty), qty, unit, factor, total, cortesia: total===0 };
     g.items.push(item);
   };
-  for(const l of lines){
+  const esPrecio = l => !!l && PRICE.test(l);
+  for(const [k, l] of lines.entries()){
     if(/^Equipos\b/i.test(l)){ started = true; continue; }
     if(!started) continue;
     const gt = l.match(GTOTAL);
     if(gt){ if(g && gt[2]) g.totalPdf = num(gt[2]); item = null; continue; }
     if(/^(Total\b|Precio ITBMS|\d+% de ITBMS|CONDICIONES GENERALES)/i.test(l)) break;
-    if(/^-+ P[aá]gina|^\d+\/\d+$|magnishow|Parque Lefevre|\(\+507\)|^Cotizaci[oó]n$|^Valor unitario|^unitario|^Factor/i.test(l)) continue;
+    if(/^-+ P[aá]gina|^\d+\/\d+$|magnishow|Parque Lefevre|\(\+507\)|^Cotizaci[oó]n$|^Valor unitario|^Valor$|^unitario|^Factor/i.test(l)) continue;
     if(l.startsWith(DETALLE.trim())){ const t = l.slice(1).trim(); if(item && t) item.det.push(t); continue; }   // cursiva = detalle
     const m = l.match(PRICE);
     if(m){ newItem(m[1], m[2], num(m[3]), num(m[4]), num(m[5])); continue; }
     const np = !priceMode && l.match(NOPRICE);
     if(np){ newItem(np[1], np[2], null, null, null); continue; }
+    // Con precio por ítem, una fila sin precio justo encima de un ítem es el nombre del grupo, aunque sea libre
+    // ("17 Febrero - coctel de bienvenida", "Tarima Principal"): los detalles van en cursiva (↳)
+    const sigue = lines.slice(k+1).find(x=>!/^-+ P[aá]gina|^\d+\/\d+$|^Valor$|^Equipos\b|^unitario$/i.test(x));
+    if(priceMode && !/\$/.test(l) && l.length <= 70 && esPrecio(sigue)){
+      const nombre = l.replace(/\s+-\s*|\s*-\s+/g, ' - '), kk = norm(nombre);
+      g = {nombre: GROUP_FIX[kk] || cap(nombre), items:[]}; groups.push(g); item = null; continue;
+    }
     const isGroup = !/^\d/.test(l) && !/\$/.test(l) && (KNOWN_GROUPS.includes(norm(l)) || KNOWN_GROUPS.includes(norm(l)+'s') || (!item && l.length < 40));   // singular o plural: Tarima / Tarimas
     if(isGroup){ const k = norm(l); g = {nombre: GROUP_FIX[k] || cap(l), items:[]}; groups.push(g); item = null; continue; }
     if(item){ item.det.push(l.replace(/^(\d+)\s*/, '$1 ')); }
@@ -1274,6 +1282,14 @@ function sketchSvg(d, t){
   const els = [];
   const booths = [];
   const re = /(?:(\d+)\s*)?(pantallas?|t[oó]tems?|dj ?booth|booth)(?:\s+leds?)?(?:\s+p\d+(?:[.,]\d+)?)?(\s+curvas?)?\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*m?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*m?(?:,?\s*(?:elevada\s+)?a\s*(\d+(?:[.,]\d+)?)\s*m(?:etros?)?\s*(?:de\s*altura|del\s*piso))?/ig;
+  // Pantalla LED con la medida en el detalle ("Pantalla de LEDs P3.90" + "Dimensión 4x3 metros"); no proyección ni TV
+  const esLed = i => /pantalla|led ?wall|video ?wall/.test(norm(i.concepto)) && !/proyecc|tv\b|television|monitor/.test(norm(i.concepto));
+  items.forEach(i=>{
+    if(!esLed(i) || (i.det||[]).some(line=>{ re.lastIndex = 0; return re.test(line); })) return;
+    const m = [i.concepto, ...(i.det||[])].join(' ').match(/(\d+(?:[.,]\d+)?)\s*m?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(?:m\b|mts?\b|metros?\b)?/i);
+    const a = m && num(m[1]), b = m && num(m[2]);
+    if(a > 0 && b > 0 && a <= 30 && b <= 15) els.push({ type:'screen', w:a, h:b, elev:null, curva: /curv/i.test(i.concepto + ' ' + (i.det||[]).join(' ')) });
+  });
   items.forEach(i=>{ (i.det||[]).forEach(line=>{ let m; re.lastIndex = 0; while((m = re.exec(line))){
     const a = num(m[4]), b = num(m[5]);
     // DJ booth: pantalla individual al frente de la pantalla principal, apoyada en el piso (alto = lado menor)
