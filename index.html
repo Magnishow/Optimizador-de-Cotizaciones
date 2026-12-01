@@ -323,7 +323,7 @@ table.cal{margin-bottom:18px}
     <h2>Renders</h2>
     <p class="help">Opcional, hasta 10 imágenes. La primera va en Solución a todo el ancho y el resto en páginas de galería, grandes y completas. Sin renders, se arma un bosquejo referencial a partir de los equipos cotizados.</p>
     <div class="rtabs" id="bosqModo"><button type="button" data-m="general">Bosquejo general</button><button type="button" data-m="grupos">Un bosquejo por grupo</button></div>
-    <p class="help" style="margin-top:-2px">Sin renders: un solo bosquejo con todo, o uno por cada grupo de la cotización (cóctel, plenaria, break outs…).</p>
+    <p class="help" style="margin-top:-2px">Sin renders: un solo bosquejo con todo, o uno por cada grupo de la cotización. Se elige solo: si los grupos son momentos o salones distintos (cóctel, plenaria, break outs…), sale uno por grupo. Puedes cambiarlo.</p>
     <div class="rtabs" id="rendOps"></div>
     <label class="drop" id="dropRenders"><input type="file" id="fileRenders" accept="image/*,.heic,.heif" multiple><strong>Sube imágenes</strong> o arrástralas aquí</label>
     <div class="thumbs" id="thumbs"></div>
@@ -546,7 +546,7 @@ wireDrop($('dropQuote'), $('fileQuote'), async files=>{
       throw new Error('vacío');
     }
     if(S.data) await guarda();
-    S.saveId = nuevoId(); S.quoteText = texto; S.quoteName = f.name; S.versiones = []; S.titulo1 = 'Opción 1'; renderVersiones();
+    S.saveId = nuevoId(); S.quoteText = texto; S.quoteName = f.name; S.versiones = []; S.bosquejo = 'auto'; S.titulo1 = 'Opción 1'; renderVersiones();
     $('quoteChip').innerHTML = `<div class="filechip"><span>${esc(f.name)}</span><button type="button" id="rmQuote">Quitar</button></div>`;
     $('rmQuote').onclick = ()=>{ S.quoteText=''; S.quoteName=''; $('quoteChip').innerHTML=''; };
     try{ fillForm(parseQuote(S.quoteText)); $('go').click(); }catch(_){}
@@ -1494,7 +1494,7 @@ function sketchSvg(d, t){
     tarimas.forEach(tar=>{ s += dibujaTarima(tar, tx + tar.W*sc/2, FLOOR, sc); tx += (tar.W + GAP_T)*sc; });
     const nT = nAudio + (speakers?1:0) + (mesaW?1:0) + (booths.length?1:0) + (filaSillas?1:0), izq = cx - stageW*sc/2;
     const arriba = FLOOR - Math.max(...tarimas.map(x=>x.alto + x.D*TARIMA_FONDO))*sc;
-    s += screens.length ? labelTxt(nT, Math.max(17, izq + 11), FLOOR + (mesaW || booths.length ? 43 : 25), textoTarima(tarimas), false) : labelTxt(nT, Math.max(17, izq + 11), arriba - 26, textoTarima(tarimas), false);
+    s += screens.length || proys.length ? labelTxt(nT, Math.max(17, izq + 11), FLOOR + (mesaW || booths.length ? 43 : 25), textoTarima(tarimas), false) : labelTxt(nT, Math.max(17, izq + 11), arriba - 26, textoTarima(tarimas), false);
   }
   // DJ booth al frente de la pantalla, centrado, con monitores Yamaha a los lados
   if(booths.length){
@@ -1654,7 +1654,10 @@ function pageSolution(d, c, t, n, etiqueta = ''){
 }
 /* Bosquejo por grupo: uno por cada grupo de la cotización (cóctel, plenaria, break outs).
    Un grupo que solo trae tarima se dibuja con el grupo de arriba (o el de abajo, si es el primero). Los grupos sin nada que dibujar (Logística) no llevan bosquejo. */
-S.bosquejo = 'general';
+S.bosquejo = 'auto';   // 'auto' (se elige solo), 'general' o 'grupos' (elegido a mano)
+// Grupos que son momentos o salones del evento ("17 Febrero - coctel", "Plenaria", "Break outs"), no tipos de servicio (Audio, Video)
+const esMomento = nombre => { const k = norm(nombre); return !KNOWN_GROUPS.includes(k) && !KNOWN_GROUPS.includes(k+'s') &&
+  /\d|coctel|cocktail|plenari|break ?-?outs?|salon|\bsalas?\b|recepcion|cena|almuerzo|desayuno|cierre|apertura|inaugura|\bdia\b|noche|lanzamiento|ceremonia|fiesta|gala|after|conferencia|congreso|foro|taller|workshop/.test(k); };
 function bosquejosPorGrupo(d, t){
   const dibuja = groups => sketchSvg({ ...d, _raw: { ...d._raw, groups } }, t);
   const soloTarima = g => g.items.length && g.items.every(i=>/tarima|m[oó]dulo|plataforma|escenario/i.test(i.concepto));
@@ -1675,7 +1678,13 @@ function pagesBosquejos(list, d, t, n0, etiqueta = ''){
     <p class="rcap" style="margin-top:10px">Esquemas referenciales, vista frontal. La ubicación final se ajusta a la distribución del recinto.</p>
   </div>${foot(n0+i,d,t)}</div>`);
 }
-const porGrupo = (d, t) => { if(S.bosquejo !== 'grupos' || !d._raw) return []; const l = bosquejosPorGrupo(d, t); return l.length > 1 ? l : []; };
+// Automático: un bosquejo por grupo cuando al menos dos grupos con dibujo son momentos o salones distintos
+const porGrupo = (d, t) => {
+  if(S.bosquejo === 'general' || !d._raw) return [];
+  const l = bosquejosPorGrupo(d, t);
+  if(l.length < 2) return [];
+  return S.bosquejo === 'grupos' || l.filter(b=>esMomento(b.nombre)).length >= 2 ? l : [];
+};
 // Bosquejo de una versión sin renders: el esquema frontal con su equipo y lo que incluye
 function pageSketchOp(o, sk, t, n){
   const inc = (o.d.incluye||[]).slice(0,6).map(i=>`<li><b>${esc(i.titulo)}${i.cortesia?'<span class="tag">Cortesía</span>':''}</b><span>${esc(i.texto)}</span></li>`).join('');
@@ -1959,6 +1968,7 @@ function renderPages(){
   const t = theme(), c = compute(d);
   if(!S.renders.length && d._raw) S.sketch = sketchSvg(d, t);
   S.bosquejos = S.renders.length ? [] : porGrupo(d, t);
+  S.bosquejoEf = S.bosquejos.length ? 'grupos' : 'general'; pintaBosquejo();
   const html = [pageCover(d,c,t)];
   const ops = opciones(), multi = ops.length > 1;
   html.push(pageSolution(d,c,t,2, multi ? ops[0].nombre : ''));
@@ -2070,7 +2080,7 @@ function estadoActual(){
     exec: S.exec, quoteText: S.quoteText, quoteName: S.quoteName, quotePaste: $('quotePaste').value,
     versiones: S.versiones.map(v=>({ nombre:v.nombre, text:v.text, titulo:v.titulo })), titulo1: S.titulo1,
     form: { cliente:$('fCliente').value, evento:$('fEvento').value, recinto:$('fRecinto').value, fecha:$('fFecha').value, context:$('context').value, firmaNombre:$('fFirmaNombre').value, firmaCargo:$('fFirmaCargo').value },
-    desglose: !!S.desglose, bosquejo: S.bosquejo, clauses: [...S.clauses], customClauses: $('customClauses').value,
+    desglose: !!S.desglose, bosquejoModo: S.bosquejo, clauses: [...S.clauses], customClauses: $('customClauses').value,
     pago: document.querySelector('input[name="pago"]:checked')?.value || 'adelantado', pagoDias: $('pagoDias').value, pagoTexto: $('pagoTexto').value
   };
 }
@@ -2110,7 +2120,7 @@ function aplicaEstado(e){
   S.versiones = Array.isArray(e.versiones) ? e.versiones.slice(0, MAX_VERSIONES).map((v,i)=>({ ...v, renders: (e.rendersVersiones?.[i] || []).slice(0, MAX_RENDERS) })) : []; S.titulo1 = e.titulo1 || 'Opción 1'; S.rendOp = 0;
   const fm = e.form || {}; $('fCliente').value = fm.cliente || ''; $('fEvento').value = fm.evento || ''; $('fRecinto').value = fm.recinto || ''; $('fFecha').value = fm.fecha || ''; $('context').value = fm.context || ''; $('fFirmaNombre').value = fm.firmaNombre || ''; $('fFirmaCargo').value = fm.firmaCargo || 'Representante legal';
   S.desglose = !!e.desglose; $('desglose').checked = S.desglose;
-  S.bosquejo = e.bosquejo === 'grupos' ? 'grupos' : 'general'; pintaBosquejo();
+  S.bosquejo = ['auto','general','grupos'].includes(e.bosquejoModo) ? e.bosquejoModo : e.bosquejo === 'grupos' ? 'grupos' : 'auto'; pintaBosquejo();
   S.clauses = new Set(Array.isArray(e.clauses) ? e.clauses : DEFAULT_CLAUSES.map((_,i)=>i)); renderClauses();
   $('customClauses').value = e.customClauses || '';
   const r = document.querySelector(`input[name="pago"][value="${e.pago || 'adelantado'}"]`) || document.querySelector('input[name="pago"][value="adelantado"]'); r.checked = true;
@@ -2227,7 +2237,7 @@ document.querySelectorAll('input[name="pago"]').forEach(r=>r.onchange = ()=>{ $(
 ['pagoDias','pagoTexto'].forEach(id=>$(id).addEventListener('input', ()=>{ const v = id === 'pagoDias' ? 'credito' : 'otra'; document.querySelector(`input[name="pago"][value="${v}"]`).checked = true; $('pagoTexto').hidden = v !== 'otra'; clearTimeout(formTimer); formTimer = setTimeout(()=>{ if(S.data) renderPages(); }, 400); }));
 /* Aviso de versión nueva: publicar.sh pone la fecha en APP_VERSION. Cada 5 minutos y al volver a la pestaña,
    se compara con la del sitio; si cambió, se pide recargar (una pestaña abierta sigue con el código viejo). */
-const APP_VERSION = '2026-12-01 13:28:31';
+const APP_VERSION = '2026-12-01 13:33:30';
 function buscaVersion(){
   if(APP_VERSION === 'local' || !/^https?:$/.test(location.protocol)) return;
   fetch(location.origin + location.pathname + '?v=' + Date.now(), { cache:'no-store' }).then(r=>r.ok ? r.text() : '').then(t=>{
@@ -2239,7 +2249,7 @@ $('recargar').onclick = async ()=>{ try{ if(S.data) await guarda(); }catch(_){} 
 setInterval(buscaVersion, 5*60*1000);
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'visible') buscaVersion(); });
 setTimeout(buscaVersion, 5000);
-function pintaBosquejo(){ $('bosqModo').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.m === S.bosquejo))); }
+function pintaBosquejo(){ const ef = S.bosquejo === 'auto' ? (S.bosquejoEf || 'general') : S.bosquejo; $('bosqModo').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.m === ef))); }
 $('bosqModo').querySelectorAll('button').forEach(b=>b.onclick = ()=>{ S.bosquejo = b.dataset.m; pintaBosquejo(); if(S.data) renderPages(); });
 pintaBosquejo();
 $('desglose').onchange = e=>{ S.desglose = e.target.checked; if(S.data) renderPages(); };
