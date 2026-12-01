@@ -1159,6 +1159,8 @@ function geoArray(n, conSub){
     } };
 }
 // PS15 en tubo sobre LS18 (como se monta en eventos grandes)
+// NEXO PS10: el parlante por defecto cuando la cotización dice "Audio" sin modelo. Mismo dibujo que el PS15, más chico (0,31 × 0,50 m), en trípode
+INVENTARIO.push({ ...INVENTARIO.find(m=>m.nombre==='NEXO PS15'), nombre:'NEXO PS10', re:/ps ?10\b/, w:0.31, h:0.50, alto:1.75 });
 const NEXO_STACK = { nombre:'NEXO PS15 + LS18', tipo:'audio', w:0.715, h:0.554+0.85+0.70,
   draw(x, f, sc){
     const sub = INVENTARIO.find(m=>m.nombre==='NEXO LS18'), top = INVENTARIO.find(m=>m.nombre==='NEXO PS15');
@@ -1253,6 +1255,16 @@ function tarimasDe(d){
   }
   return lista.flatMap(t=>Array.from({length: Math.min(t.n, 3)}, ()=>({...t}))).slice(0, 3).map(t=>({ ...t, ...(modulosTarima(t.W, t.D) || {piezas: null}), alto: t.alto ?? 0.6 }));
 }
+// Proyector láser de frente (referencia Epson): cuerpo negro, rejilla a la izquierda, lente grande al centro y luces azules a la derecha
+function dibujaProyector(cx, piso, pw){
+  const ph = pw*0.34, x = cx - pw/2, y = piso - ph, r = ph*0.46, ly = y + ph*0.55;
+  let o = `<rect x="${x+pw*0.08}" y="${piso-1}" width="${pw*0.06}" height="3" fill="#333"/><rect x="${x+pw*0.86}" y="${piso-1}" width="${pw*0.06}" height="3" fill="#333"/>`;
+  o += `<rect x="${x}" y="${y}" width="${pw}" height="${ph}" rx="${ph*0.08}" fill="#141414" stroke="#5a5a5a" stroke-width="1.2"/><rect x="${x}" y="${y}" width="${pw}" height="${ph*0.14}" fill="#262626"/>`;
+  for(let k=0; k<6; k++) o += `<line x1="${x+pw*0.03}" y1="${y+ph*(0.3+k*0.11)}" x2="${x+pw*0.3}" y2="${y+ph*(0.3+k*0.11)}" stroke="#333" stroke-width="${Math.max(1, ph*0.04)}"/>`;
+  o += `<circle cx="${cx}" cy="${ly}" r="${r}" fill="#0b0b0b" stroke="#4a4a4a" stroke-width="${Math.max(1, r*0.12)}"/><circle cx="${cx}" cy="${ly}" r="${r*0.62}" fill="#3a2436"/><circle cx="${cx}" cy="${ly}" r="${r*0.3}" fill="#7fc6b0" opacity=".75"/><circle cx="${cx-r*0.12}" cy="${ly-r*0.15}" r="${r*0.1}" fill="#fff" opacity=".8"/>`;
+  [0,1,2,3,4].forEach(k=>{ o += `<rect x="${x+pw*(0.7+k*0.045)}" y="${y+ph*0.3}" width="${Math.max(1.2, pw*0.012)}" height="${ph*0.12}" fill="${k>2 ? '#3a6bff' : '#bbb'}"/>`; });
+  return o;
+}
 const TARIMA_FONDO = 0.25, TARIMA_ANG = 0.14;   // cuánto sube y se angosta el fondo de la tarima en el dibujo
 // Dibujo como la foto: cubierta negra con las juntas de los módulos, marco y patas de aluminio
 function dibujaTarima(tar, cx, piso, sc){
@@ -1305,6 +1317,8 @@ function sketchSvg(d, t){
     for(let k=0; k<Math.min(3, Math.max(1, Math.round(i.qty||1))); k++) proys.push({ type:'proy', w: Math.round(w*100)/100, h: Math.round(h*100)/100, elev: 0.9 });
   });
   const proyector = items.find(i=>/proyector/.test(norm(i.concepto)));
+  // proyectores sin pantalla cotizada ("2 Proyector 7,000 lumens" + "Telones con proyector"): un telón por proyector
+  if(proyector && !proys.length){ const n = items.filter(i=>/proyector/.test(norm(i.concepto))).reduce((a,i)=>a+(i.qty||1),0); for(let k=0; k<Math.min(3, Math.max(1, Math.round(n))); k++) proys.push({ type:'proy', w:3.05, h:1.83, elev:0.9 }); }
   items.forEach(i=>{ (i.det||[]).forEach(line=>{ let m; re.lastIndex = 0; while((m = re.exec(line))){
     const a = num(m[4]), b = num(m[5]);
     // DJ booth: pantalla individual al frente de la pantalla principal, apoyada en el piso (alto = lado menor)
@@ -1338,10 +1352,16 @@ function sketchSvg(d, t){
   const SPK = /bose|l1 pro|parlante|bocina|altavoz|line ?array|speaker|subwoofer|cabina|columna|\bjbl\b|\bqsc\b|\brcf\b/;
   const rawSpk = items.filter(i=>SPK.test(norm(i.concepto)) || modeloDe(i.concepto)?.tipo==='audio')
     .flatMap(i=>Array.from({length: Math.max(1, Math.round(i.qty))}, ()=>modeloDe(i.concepto) || PARLANTE_GENERICO));
-  if(!rawSpk.length && items.some(i=>/^audio|sistema de audio|audio profesional|sonido/.test(norm(i.concepto)))){
+  const esAudio = i => /^audio|sistema de audio|audio profesional|sonido/.test(norm(i.concepto));
+  if(!rawSpk.length && items.some(esAudio)){
+    // "Audio" sin modelo: 2 NEXO PS10, salvo que diga Bose o Yamaha; más de 300 personas: NEXO PS15 + LS18
     const porNombre = n => INVENTARIO.find(m=>m.nombre===n);
-    if(personas > 300 || items.some(i=>/nexo/.test(norm(i.concepto)))) rawSpk.push(porNombre('NEXO PS15'), porNombre('NEXO LS18'), porNombre('NEXO PS15'), porNombre('NEXO LS18'));
-    else rawSpk.push(porNombre('Bose L1 Pro16'), porNombre('Bose L1 Pro16'));
+    const audTxt = norm(items.filter(esAudio).flatMap(i=>[i.concepto, ...(i.det||[])]).join(' '));
+    const sinMonitores = audTxt.replace(/monitor\w*[^,·*]*/g, ' ');   // "1 Monitor Yamaha" es un monitor, no el sistema principal
+    if(/bose|l1 ?pro/.test(sinMonitores)) rawSpk.push(porNombre('Bose L1 Pro16'), porNombre('Bose L1 Pro16'));
+    else if(personas > 300 || items.some(i=>/nexo/.test(norm(i.concepto)))) rawSpk.push(porNombre('NEXO PS15'), porNombre('NEXO LS18'), porNombre('NEXO PS15'), porNombre('NEXO LS18'));
+    else if(/yamaha|dbr/.test(sinMonitores)) rawSpk.push(porNombre('Yamaha DBR12'), porNombre('Yamaha DBR12'));
+    else rawSpk.push(porNombre('NEXO PS10'), porNombre('NEXO PS10'));
   }
   // GEO M6: los módulos se arman en 1 o 2 columnas (hasta 8 por lado), cada una sobre un Sub GEO M18 si hay
   const nM6 = rawSpk.filter(m=>m.nombre==='NEXO GEO M6').length, nM18 = rawSpk.filter(m=>m.nombre==='NEXO Sub GEO M18').length;
@@ -1442,9 +1462,9 @@ function sketchSvg(d, t){
       s += `<rect x="${x}" y="${top}" width="${w}" height="${h}" fill="#ececec" stroke="#000" stroke-width="3"/><rect x="${x}" y="${top}" width="${w}" height="${Math.max(3, 0.06*sc)}" fill="#555"/>`;
       if(w > 90) s += `<text x="${cx}" y="${top+h/2+7}" text-anchor="middle" font-size="${Math.min(24, w/8)}" font-weight="700" font-family="Oswald, 'Arial Narrow', sans-serif" fill="#777" letter-spacing="1">PROYECCIÓN</text>`;
       if(proyector){
-        const py = FLOOR - 0.95*sc, pw = Math.max(18, 0.36*sc), ph = Math.max(7, 0.14*sc);
-        s += `<polygon points="${cx-3},${py-ph/2} ${cx+3},${py-ph/2} ${x+w},${bottom} ${x+w},${top} ${x},${top} ${x},${bottom}" fill="#fff" opacity=".07"/>`;
-        s += `<rect x="${cx-1.5*lw}" y="${py}" width="${3*lw}" height="${FLOOR-py}" fill="#555"/><rect x="${cx-pw/2}" y="${py-ph}" width="${pw}" height="${ph}" fill="#2b2b2b" stroke="#bbb" stroke-width="1.5"/><circle cx="${cx}" cy="${py-ph/2}" r="${ph*0.32}" fill="#9fd3e6"/>`;
+        const py = FLOOR - 0.95*sc, pw = Math.max(40, 0.55*sc), ph = pw*0.34;
+        s += `<polygon points="${cx-3},${py-ph*0.45} ${cx+3},${py-ph*0.45} ${x+w},${bottom} ${x+w},${top} ${x},${top} ${x},${bottom}" fill="#fff" opacity=".07"/>`;
+        s += `<rect x="${cx-1.5*lw}" y="${py}" width="${3*lw}" height="${FLOOR-py}" fill="#555"/>` + dibujaProyector(cx, py, pw);
       }
     }
     if(e.type==='proy'){}
